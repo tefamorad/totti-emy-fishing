@@ -10,13 +10,14 @@ import type {
   ThemeId,
 } from './types';
 
-export const WORLD_W = 900;
+// Clean balanced virtual world — rendered with uniform scale (no squishing on portrait phones!)
+export const WORLD_W = 760;
 export const WORLD_H = 560;
-export const WATER_Y = 148;
-export const BRIDGE_Y = 118;
+export const WATER_Y = 178;
+export const BRIDGE_Y = 144;
 
-export const TOTTI_POS = { x: 155, y: BRIDGE_Y, rodTipX: 222, rodTipY: 112 };
-export const EMY_POS = { x: 745, y: BRIDGE_Y, rodTipX: 678, rodTipY: 112 };
+export const TOTTI_POS = { x: 148, y: BRIDGE_Y, rodTipX: 236, rodTipY: 118 };
+export const EMY_POS = { x: 612, y: BRIDGE_Y, rodTipX: 524, rodTipY: 118 };
 
 export type HookPhase = 'swinging' | 'casting' | 'reeling' | 'shark_duel' | 'stunned';
 
@@ -44,6 +45,15 @@ export interface FloatingText {
   scale: number;
 }
 
+export interface WaterRipple {
+  x: number;
+  y: number;
+  radius: number;
+  maxRadius: number;
+  life: number;
+  maxLife: number;
+}
+
 export interface Particle {
   x: number;
   y: number;
@@ -53,7 +63,7 @@ export interface Particle {
   color: string;
   life: number;
   maxLife: number;
-  kind: 'bubble' | 'splash' | 'heart' | 'spark' | 'confetti';
+  kind: 'bubble' | 'splash' | 'heart' | 'spark' | 'confetti' | 'foam';
 }
 
 export interface AnglerRuntime {
@@ -68,8 +78,12 @@ export interface AnglerRuntime {
   lineLength: number;
   hookX: number;
   hookY: number;
+  wasUnderwater: boolean;
   caughtFishId: number | null;
+  aimLockedFishId: number | null;
   sharkProgress: number; // 0..100 during shark_duel
+  reelBoostTimer: number;
+  castAnimTimer: number;
   stunTimer: number;
   freezeTimer: number;
   turboTimer: number;
@@ -101,11 +115,13 @@ export interface GameWorld {
   themeId: ThemeId;
   finished: boolean;
   loveFeverTimer: number;
+  frenzyTriggered: boolean;
   shakeTimer: number;
   shakeIntensity: number;
   banner: EngineBanner | null;
   anglers: Record<PlayerId, AnglerRuntime>;
   fishes: FishEntity[];
+  ripples: WaterRipple[];
   particles: Particle[];
   floatingTexts: FloatingText[];
   nextId: number;
@@ -129,7 +145,7 @@ export function createWorld(opts: {
   const duration = opts.duration ?? 60;
   const makeAngler = (id: PlayerId): AnglerRuntime => {
     const pos = id === 'totti' ? TOTTI_POS : EMY_POS;
-    const startAngle = id === 'totti' ? 1.15 : 1.95;
+    const startAngle = id === 'totti' ? 1.18 : 1.96;
     return {
       id,
       score: 0,
@@ -139,11 +155,15 @@ export function createWorld(opts: {
       phase: 'swinging',
       angle: startAngle,
       swingDir: id === 'totti' ? 1 : -1,
-      lineLength: 42,
-      hookX: pos.rodTipX + Math.cos(startAngle) * 42,
-      hookY: pos.rodTipY + Math.sin(startAngle) * 42,
+      lineLength: 46,
+      hookX: pos.rodTipX + Math.cos(startAngle) * 46,
+      hookY: pos.rodTipY + Math.sin(startAngle) * 46,
+      wasUnderwater: false,
       caughtFishId: null,
+      aimLockedFishId: null,
       sharkProgress: 0,
+      reelBoostTimer: 0,
+      castAnimTimer: 0,
       stunTimer: 0,
       freezeTimer: 0,
       turboTimer: 0,
@@ -163,31 +183,33 @@ export function createWorld(opts: {
     themeId: opts.themeId,
     finished: false,
     loveFeverTimer: 0,
+    frenzyTriggered: false,
     shakeTimer: 0,
     shakeIntensity: 0,
     banner: {
-      text: '🎣 استعدوا! اللي يصطاد أكتر أو يصطاد القرش 🦈 يكسب الجولة!',
+      text: '🎣 أطلق الصنارة واضغط أسرع للسحب! والقرش 🦈 يكسب الجولة فوراً!',
       kind: 'info',
-      timer: 3.4,
+      timer: 3.2,
     },
     anglers: {
       totti: makeAngler('totti'),
       emy: makeAngler('emy'),
     },
     fishes: [],
+    ripples: [],
     particles: [],
     floatingTexts: [],
     nextId: 1,
     sharkSpawnedAt: [],
     botId: opts.botId ?? null,
     botDifficulty: opts.botDifficulty ?? 'medium',
-    botCooldown: 0.9,
+    botCooldown: 0.65,
     botSharkTapTimer: 0,
     profiles: opts.profiles,
   };
 
-  // Populate initial lively ocean
-  for (let i = 0; i < 13; i++) {
+  // Populate lively vibrant ocean right away
+  for (let i = 0; i < 15; i++) {
     spawnRandomFish(world, true);
   }
   return world;
@@ -201,24 +223,36 @@ function getBait(world: GameWorld, id: PlayerId) {
   return BAIT_ITEMS.find((b) => b.id === world.profiles[id].equippedBait) ?? BAIT_ITEMS[0];
 }
 
+function addRipple(world: GameWorld, x: number, maxRadius = 42) {
+  world.ripples.push({
+    x,
+    y: WATER_Y + 2,
+    radius: 6,
+    maxRadius,
+    life: 0.75,
+    maxLife: 0.75,
+  });
+}
+
 function pickWeightedSpecies(world: GameWorld): FishKind {
   const rareBoost =
     getBait(world, 'totti').rareBonus +
     getBait(world, 'emy').rareBonus +
-    (world.loveFeverTimer > 0 ? 0.35 : 0);
+    (world.loveFeverTimer > 0 ? 0.4 : 0) +
+    (world.timeLeft <= 15 ? 0.35 : 0);
 
   const weights: Array<[FishKind, number]> = [
-    ['sardine', 22],
-    ['clownfish', 20],
-    ['starfish', 12],
-    ['mullet', 14 + rareBoost * 10],
-    ['turtle', 9 + rareBoost * 5],
-    ['love_koi', 5 + rareBoost * 12],
-    ['octopus', 7 + rareBoost * 8],
-    ['tuna', 6 + rareBoost * 8],
-    ['chest', 5.5 + rareBoost * 7],
-    ['jellyfish', 7.5],
-    ['boot', 5.5],
+    ['sardine', 20],
+    ['clownfish', 19],
+    ['starfish', 11],
+    ['mullet', 16 + rareBoost * 12],
+    ['turtle', 10 + rareBoost * 6],
+    ['love_koi', 6 + rareBoost * 14],
+    ['octopus', 8 + rareBoost * 9],
+    ['tuna', 7 + rareBoost * 10],
+    ['chest', 6.5 + rareBoost * 8],
+    ['jellyfish', 6.5],
+    ['boot', 4.5],
   ];
 
   const total = weights.reduce((acc, [, w]) => acc + w, 0);
@@ -233,17 +267,19 @@ function pickWeightedSpecies(world: GameWorld): FishKind {
 export function spawnFish(world: GameWorld, kind: FishKind, randomX = false): FishEntity {
   const sp = SPECIES_BY_KIND[kind];
   const dir: 1 | -1 = Math.random() < 0.5 ? 1 : -1;
-  const waterHeight = WORLD_H - WATER_Y - 36;
-  const y =
-    WATER_Y +
-    32 +
-    (sp.depthMin + Math.random() * (sp.depthMax - sp.depthMin)) * waterHeight;
-  const speed = sp.speedMin + Math.random() * (sp.speedMax - sp.speedMin);
+  const waterHeight = WORLD_H - WATER_Y - 34;
+  // Bring Shark slightly higher into reachable mid-deep zone so players can genuinely catch it!
+  const dMin = kind === 'shark' ? 0.45 : sp.depthMin;
+  const dMax = kind === 'shark' ? 0.76 : sp.depthMax;
+  const y = WATER_Y + 34 + (dMin + Math.random() * (dMax - dMin)) * waterHeight;
+  const speedBoost = kind === 'shark' ? 0.92 : 1.12;
+  const speed = (sp.speedMin + Math.random() * (sp.speedMax - sp.speedMin)) * speedBoost;
+  const radius = kind === 'shark' ? 44 : sp.radius;
   const x = randomX
-    ? 80 + Math.random() * (WORLD_W - 160)
+    ? 60 + Math.random() * (WORLD_W - 120)
     : dir === 1
-    ? -sp.radius - 20
-    : WORLD_W + sp.radius + 20;
+    ? -radius - 24
+    : WORLD_W + radius + 24;
 
   const fish: FishEntity = {
     id: world.nextId++,
@@ -253,7 +289,7 @@ export function spawnFish(world: GameWorld, kind: FishKind, randomX = false): Fi
     baseY: y,
     vx: speed * dir,
     dir,
-    radius: sp.radius,
+    radius,
     wobblePhase: Math.random() * Math.PI * 2,
     caughtBy: null,
   };
@@ -269,13 +305,14 @@ function spawnRandomFish(world: GameWorld, randomX = false) {
 export function summonShark(world: GameWorld) {
   const alreadyHasShark = world.fishes.some((f) => f.kind === 'shark' && !f.caughtBy);
   if (alreadyHasShark) return;
-  spawnFish(world, 'shark', false);
+  const shark = spawnFish(world, 'shark', false);
+  addRipple(world, Math.max(80, Math.min(WORLD_W - 80, shark.dir === 1 ? 85 : WORLD_W - 85)), 68);
   world.banner = {
-    text: '⚠️ قرش أسطوري في الأعماق! اللي يصطاده يكسب الجولة فوراً! 🦈',
+    text: '⚠️ قرش أسطوري ظهر! اللي يصطاده يكسب الجولة فوراً! 🦈',
     kind: 'shark',
-    timer: 4.0,
+    timer: 3.8,
   };
-  world.shakeTimer = 0.45;
+  world.shakeTimer = 0.42;
   world.shakeIntensity = 6;
   sound.playSharkAlert();
 }
@@ -294,8 +331,8 @@ function addFloatingText(
     y,
     text,
     color,
-    life: 1.35,
-    maxLife: 1.35,
+    life: 1.25,
+    maxLife: 1.25,
     scale,
   });
 }
@@ -312,19 +349,22 @@ function spawnParticles(
     const angle = Math.random() * Math.PI * 2;
     const spd =
       kind === 'confetti'
-        ? 90 + Math.random() * 210
+        ? 100 + Math.random() * 220
         : kind === 'splash'
-        ? 45 + Math.random() * 120
-        : 30 + Math.random() * 75;
+        ? 60 + Math.random() * 145
+        : 35 + Math.random() * 80;
     world.particles.push({
       x,
       y,
       vx: Math.cos(angle) * spd,
-      vy: Math.sin(angle) * spd - (kind === 'splash' || kind === 'confetti' ? 85 : 25),
-      size: kind === 'heart' ? 8 + Math.random() * 6 : 3 + Math.random() * 5,
+      vy:
+        kind === 'splash'
+          ? -90 - Math.random() * 130
+          : Math.sin(angle) * spd - (kind === 'confetti' ? 95 : 25),
+      size: kind === 'heart' ? 8 + Math.random() * 6 : 3 + Math.random() * 4.5,
       color: colors[i % colors.length],
-      life: 0.7 + Math.random() * 0.6,
-      maxLife: 1.2,
+      life: 0.65 + Math.random() * 0.55,
+      maxLife: 1.15,
       kind,
     });
   }
@@ -337,22 +377,31 @@ export function triggerCastOrReel(world: GameWorld, playerId: PlayerId) {
 
   if (angler.phase === 'swinging') {
     angler.phase = 'casting';
+    angler.castAnimTimer = 0.28;
     sound.playCast();
-    spawnParticles(world, angler.hookX, Math.max(WATER_Y, angler.hookY), 6, 'splash', [
-      '#e0f2fe',
-      '#7dd3fc',
-    ]);
+  } else if (angler.phase === 'reeling') {
+    // Active Tap-to-Reel Boost! Makes reeling fast, snappy & fun!
+    angler.reelBoostTimer = 0.3;
+    angler.lineLength = Math.max(46, angler.lineLength - (angler.caughtFishId ? 24 : 36));
+    sound.playReelTick();
+    if (angler.hookY >= WATER_Y - 12) {
+      spawnParticles(world, angler.hookX, angler.hookY, 3, 'bubble', ['rgba(255,255,255,0.75)']);
+    }
   } else if (angler.phase === 'shark_duel') {
     const rod = getRod(world, playerId);
-    const turboBoost = angler.turboTimer > 0 ? 4.5 : 0;
-    const gain = 10.5 + rod.sharkPowerBonus * 9 + turboBoost;
+    const turboBoost = angler.turboTimer > 0 ? 5 : 0;
+    const gain = 13.5 + rod.sharkPowerBonus * 10 + turboBoost;
     angler.sharkProgress = Math.min(100, angler.sharkProgress + gain);
     angler.emotion = 'intense';
-    angler.emotionTimer = 0.5;
+    angler.emotionTimer = 0.55;
     world.shakeTimer = 0.14;
-    world.shakeIntensity = 4;
+    world.shakeIntensity = 4.5;
     sound.playReelTick();
-    spawnParticles(world, angler.hookX, angler.hookY, 4, 'splash', ['#ffffff', '#bae6fd']);
+    addRipple(world, angler.hookX, 46);
+    spawnParticles(world, angler.hookX, Math.min(angler.hookY, WATER_Y + 20), 6, 'splash', [
+      '#ffffff',
+      '#bae6fd',
+    ]);
   }
 }
 
@@ -375,22 +424,22 @@ export function triggerPowerUp(
   callbacks?.onPowerUpConsumed?.(playerId, type);
 
   if (type === 'turbo') {
-    angler.turboTimer = 8.0;
+    angler.turboTimer = 8.5;
     sound.playPowerUp();
-    addFloatingText(world, pos.x, pos.y - 45, '⚡ توربو!', '#fde047', 1.15);
-    spawnParticles(world, pos.x, pos.y - 10, 12, 'spark', ['#fde047', '#fb923c']);
+    addFloatingText(world, pos.rodTipX, WATER_Y + 26, '⚡ توربو فائق!', '#fde047', 1.2);
+    spawnParticles(world, pos.x, pos.y - 25, 14, 'spark', ['#fde047', '#fb923c']);
   } else if (type === 'magnet') {
-    angler.magnetTimer = 8.0;
+    angler.magnetTimer = 8.5;
     sound.playPowerUp();
-    addFloatingText(world, pos.x, pos.y - 45, '🧲 مغناطيس!', '#38bdf8', 1.15);
-    spawnParticles(world, pos.x, pos.y - 10, 12, 'spark', ['#38bdf8', '#a5f3fc']);
+    addFloatingText(world, pos.rodTipX, WATER_Y + 26, '🧲 مغناطيس!', '#38bdf8', 1.2);
+    spawnParticles(world, pos.x, pos.y - 25, 14, 'spark', ['#38bdf8', '#a5f3fc']);
   } else if (type === 'freeze') {
-    opponent.freezeTimer = 3.5;
+    opponent.freezeTimer = 3.2;
     opponent.emotion = 'shock';
     opponent.emotionTimer = 2.0;
     sound.playFreeze();
-    addFloatingText(world, oppPos.x, oppPos.y - 50, '❄️ اتجمّدت!', '#93c5fd', 1.2);
-    spawnParticles(world, oppPos.x, oppPos.y - 10, 14, 'spark', ['#bae6fd', '#ffffff', '#60a5fa']);
+    addFloatingText(world, oppPos.rodTipX, WATER_Y + 26, '❄️ اتجمّدت!', '#93c5fd', 1.2);
+    spawnParticles(world, oppPos.x, oppPos.y - 20, 16, 'spark', ['#bae6fd', '#ffffff', '#60a5fa']);
     world.banner = {
       text: `❄️ ${world.profiles[playerId].name} رشّ مية ثلج على ${world.profiles[opponentId].name}!`,
       kind: 'info',
@@ -410,9 +459,8 @@ function finishRound(
   if (world.finished) return;
   world.finished = true;
 
-  // Award match completion pearls
-  world.anglers.totti.pearlsEarned += winner === 'totti' ? 45 : 22;
-  world.anglers.emy.pearlsEarned += winner === 'emy' ? 45 : 22;
+  world.anglers.totti.pearlsEarned += winner === 'totti' ? 50 : 25;
+  world.anglers.emy.pearlsEarned += winner === 'emy' ? 50 : 25;
 
   if (reason === 'shark') {
     sound.playSharkWin();
@@ -420,7 +468,7 @@ function finishRound(
     sound.playVictory();
   }
 
-  spawnParticles(world, WORLD_W / 2, 160, 42, 'confetti', [
+  spawnParticles(world, WORLD_W / 2, 160, 48, 'confetti', [
     '#fb7185',
     '#38bdf8',
     '#fde047',
@@ -459,32 +507,54 @@ function handleChestBonus(
   const opponentId: PlayerId = playerId === 'totti' ? 'emy' : 'totti';
   const roll = Math.random();
   if (roll < 0.34) {
-    world.anglers[playerId].score += 110;
-    world.anglers[playerId].pearlsEarned += 40;
-    addFloatingText(world, pos.x, pos.y - 68, '💰 كنز ذهبي +110!', '#fde047', 1.25);
+    world.anglers[playerId].score += 120;
+    world.anglers[playerId].pearlsEarned += 45;
+    addFloatingText(world, pos.x, pos.y, '💰 كنز ذهبي +120!', '#fde047', 1.25);
     world.banner = {
-      text: `🎁 ${world.profiles[playerId].name} لقى صندوق ذهب (+110 نقطة و40 لؤلؤة)!`,
+      text: `🎁 ${world.profiles[playerId].name} لقى كنز ذهب (+120 نقطة و45 لؤلؤة)!`,
       kind: 'fever',
-      timer: 2.6,
+      timer: 2.5,
     };
   } else if (roll < 0.6) {
-    world.anglers[playerId].magnetTimer = Math.max(world.anglers[playerId].magnetTimer, 6.5);
-    addFloatingText(world, pos.x, pos.y - 68, '🧲 مغناطيس مجاني!', '#38bdf8', 1.2);
+    world.anglers[playerId].magnetTimer = Math.max(world.anglers[playerId].magnetTimer, 7.0);
+    addFloatingText(world, pos.x, pos.y, '🧲 مغناطيس مجاني!', '#38bdf8', 1.2);
     world.banner = {
       text: `🎁 ${world.profiles[playerId].name} كسب مغناطيس سمك مجاني!`,
       kind: 'info',
-      timer: 2.4,
+      timer: 2.3,
     };
-  } else if (roll < 0.82) {
-    world.anglers[opponentId].freezeTimer = 3.0;
+  } else if (roll < 0.8) {
+    world.anglers[opponentId].freezeTimer = 2.8;
     world.anglers[opponentId].emotion = 'shock';
-    world.anglers[opponentId].emotionTimer = 2.0;
+    world.anglers[opponentId].emotionTimer = 1.8;
     sound.playFreeze();
-    addFloatingText(world, pos.x, pos.y - 68, '❄️ عاصفة للمنافس!', '#93c5fd', 1.2);
+    addFloatingText(world, pos.x, pos.y, '❄️ عاصفة للمنافس!', '#93c5fd', 1.2);
   } else {
-    addFloatingText(world, pos.x, pos.y - 68, '🦈 نداء القرش!!', '#f87171', 1.3);
+    addFloatingText(world, pos.x, pos.y, '🦈 نداء القرش!!', '#f87171', 1.3);
     summonShark(world);
   }
+}
+
+function findAimTarget(world: GameWorld, pid: PlayerId, ang: AnglerRuntime): number | null {
+  const pos = pid === 'totti' ? TOTTI_POS : EMY_POS;
+  const dx = Math.cos(ang.angle);
+  const dy = Math.sin(ang.angle);
+  let bestId: number | null = null;
+  let bestProj = Infinity;
+
+  for (const fish of world.fishes) {
+    if (fish.caughtBy || fish.kind === 'jellyfish' || fish.kind === 'boot') continue;
+    const relX = fish.x - pos.rodTipX;
+    const relY = fish.y - pos.rodTipY;
+    const proj = relX * dx + relY * dy;
+    if (proj < 55 || proj > 460) continue;
+    const perp = Math.abs(relX * -dy + relY * dx);
+    if (perp < fish.radius + 14 && proj < bestProj) {
+      bestProj = proj;
+      bestId = fish.id;
+    }
+  }
+  return bestId;
 }
 
 function stepBotAI(world: GameWorld, dt: number, callbacks?: EngineCallbacks) {
@@ -494,13 +564,22 @@ function stepBotAI(world: GameWorld, dt: number, callbacks?: EngineCallbacks) {
 
   if (bot.freezeTimer > 0 || bot.phase === 'stunned') return;
 
-  // During shark duel, bot taps at difficulty-tuned pace
   if (bot.phase === 'shark_duel') {
     world.botSharkTapTimer -= dt;
     const tapInterval =
-      world.botDifficulty === 'hard' ? 0.145 : world.botDifficulty === 'medium' ? 0.195 : 0.255;
+      world.botDifficulty === 'hard' ? 0.165 : world.botDifficulty === 'medium' ? 0.22 : 0.285;
     if (world.botSharkTapTimer <= 0) {
       world.botSharkTapTimer = tapInterval + Math.random() * 0.05;
+      triggerCastOrReel(world, world.botId);
+    }
+    return;
+  }
+
+  // Bot also taps occasionally when reeling big fish
+  if (bot.phase === 'reeling' && bot.caughtFishId) {
+    world.botSharkTapTimer -= dt;
+    if (world.botSharkTapTimer <= 0) {
+      world.botSharkTapTimer = world.botDifficulty === 'hard' ? 0.22 : 0.36;
       triggerCastOrReel(world, world.botId);
     }
     return;
@@ -511,34 +590,29 @@ function stepBotAI(world: GameWorld, dt: number, callbacks?: EngineCallbacks) {
   world.botCooldown -= dt;
   if (world.botCooldown > 0) return;
 
-  // Check if current ray intersects a desirable fish
   const dx = Math.cos(bot.angle);
   const dy = Math.sin(bot.angle);
   const tolerance =
     world.botDifficulty === 'hard' ? 28 : world.botDifficulty === 'medium' ? 36 : 46;
 
   for (const fish of world.fishes) {
-    if (fish.caughtBy) continue;
-    if (fish.kind === 'jellyfish' || fish.kind === 'boot') continue;
-
-    // Predict slightly ahead
-    const leadT = world.botDifficulty === 'hard' ? 0.35 : 0.2;
+    if (fish.caughtBy || fish.kind === 'jellyfish' || fish.kind === 'boot') continue;
+    const leadT = world.botDifficulty === 'hard' ? 0.25 : 0.16;
     const fx = fish.x + fish.vx * leadT;
     const fy = fish.y;
     const relX = fx - pos.rodTipX;
     const relY = fy - pos.rodTipY;
     const proj = relX * dx + relY * dy;
-    if (proj < 50 || proj > 470) continue;
+    if (proj < 50 || proj > 460) continue;
     const perp = Math.abs(relX * -dy + relY * dx);
 
-    if (perp < fish.radius + tolerance * 0.55) {
-      // Chance to use turbo/magnet on shark or high value
-      if (fish.kind === 'shark' && bot.powerUpsLeft.turbo > 0 && Math.random() < 0.5) {
+    if (perp < fish.radius + tolerance * 0.52) {
+      if (fish.kind === 'shark' && bot.powerUpsLeft.turbo > 0 && Math.random() < 0.45) {
         triggerPowerUp(world, world.botId, 'turbo', callbacks);
       }
       triggerCastOrReel(world, world.botId);
       world.botCooldown =
-        world.botDifficulty === 'hard' ? 0.3 : world.botDifficulty === 'medium' ? 0.55 : 0.85;
+        world.botDifficulty === 'hard' ? 0.24 : world.botDifficulty === 'medium' ? 0.45 : 0.72;
       return;
     }
   }
@@ -547,24 +621,34 @@ function stepBotAI(world: GameWorld, dt: number, callbacks?: EngineCallbacks) {
 export function stepWorld(world: GameWorld, rawDt: number, callbacks?: EngineCallbacks) {
   const dt = Math.min(rawDt, 0.05);
 
-  // Update particles & floating texts even after finish for victory confetti!
+  // Ripples update
+  for (let i = world.ripples.length - 1; i >= 0; i--) {
+    const r = world.ripples[i];
+    r.life -= dt;
+    const progress = 1 - r.life / r.maxLife;
+    r.radius = 6 + (r.maxRadius - 6) * progress;
+    if (r.life <= 0) world.ripples.splice(i, 1);
+  }
+
+  // Particles update
   for (let i = world.particles.length - 1; i >= 0; i--) {
     const p = world.particles[i];
     p.life -= dt;
     p.x += p.vx * dt;
     p.y += p.vy * dt;
     if (p.kind === 'confetti' || p.kind === 'splash') {
-      p.vy += 260 * dt;
+      p.vy += 310 * dt;
     } else if (p.kind === 'bubble' || p.kind === 'heart') {
-      p.vy -= 18 * dt;
+      p.vy -= 22 * dt;
     }
     if (p.life <= 0) world.particles.splice(i, 1);
   }
 
+  // Floating text update
   for (let i = world.floatingTexts.length - 1; i >= 0; i--) {
     const ft = world.floatingTexts[i];
     ft.life -= dt;
-    ft.y -= 36 * dt;
+    ft.y -= 42 * dt;
     if (ft.life <= 0) world.floatingTexts.splice(i, 1);
   }
 
@@ -586,25 +670,40 @@ export function stepWorld(world: GameWorld, rawDt: number, callbacks?: EngineCal
     world.loveFeverTimer = Math.max(0, world.loveFeverTimer - dt);
   }
 
-  // Ambient ocean bubbles
-  if (Math.random() < dt * 4.5) {
+  // Final 15-Second Golden Frenzy!
+  if (world.timeLeft <= 15 && !world.frenzyTriggered) {
+    world.frenzyTriggered = true;
+    sound.playRareCatch();
+    world.banner = {
+      text: '🔥 آخر 15 ثانية! جنون الصيد ×2 نقاط + سرب سمك ذهبي! ✨',
+      kind: 'fever',
+      timer: 3.6,
+    };
+    spawnFish(world, 'mullet', false);
+    spawnFish(world, 'mullet', false);
+    spawnFish(world, 'love_koi', false);
+    spawnFish(world, 'chest', false);
+  }
+
+  // Ambient underwater bubbles
+  if (Math.random() < dt * 6) {
     world.particles.push({
-      x: 40 + Math.random() * (WORLD_W - 80),
+      x: 30 + Math.random() * (WORLD_W - 60),
       y: WORLD_H - 12,
-      vx: (Math.random() - 0.5) * 14,
-      vy: -30 - Math.random() * 28,
-      size: 2.5 + Math.random() * 4,
-      color: 'rgba(224, 242, 254, 0.55)',
-      life: 2.8,
-      maxLife: 2.8,
+      vx: (Math.random() - 0.5) * 16,
+      vy: -36 - Math.random() * 34,
+      size: 2 + Math.random() * 3.8,
+      color: 'rgba(224, 242, 254, 0.52)',
+      life: 2.6,
+      maxLife: 2.6,
       kind: 'bubble',
     });
   }
 
-  // Scheduled Shark Spawns (exciting climax moments!)
+  // Scheduled Shark Spawns (3 exciting windows so players actually battle Sharks!)
   const sharkBonus =
     getBait(world, 'totti').sharkChanceBonus + getBait(world, 'emy').sharkChanceBonus;
-  const sharkWindows = sharkBonus >= 0.35 ? [46, 28, 12] : [38, 16];
+  const sharkWindows = sharkBonus >= 0.3 ? [49, 32, 16, 7] : [44, 26, 11];
   for (const mark of sharkWindows) {
     if (world.timeLeft <= mark && !world.sharkSpawnedAt.includes(mark)) {
       world.sharkSpawnedAt.push(mark);
@@ -612,9 +711,9 @@ export function stepWorld(world: GameWorld, rawDt: number, callbacks?: EngineCal
     }
   }
 
-  // Maintain lively sea population
+  // Maintain lively sea population (16 creatures!)
   const nonSharkCount = world.fishes.filter((f) => f.kind !== 'shark').length;
-  if (nonSharkCount < 13 && Math.random() < dt * 3.5) {
+  if (nonSharkCount < 16 && Math.random() < dt * 5.2) {
     spawnRandomFish(world, false);
   }
 
@@ -622,20 +721,35 @@ export function stepWorld(world: GameWorld, rawDt: number, callbacks?: EngineCal
   for (let i = world.fishes.length - 1; i >= 0; i--) {
     const f = world.fishes[i];
     if (f.caughtBy) continue;
-    f.wobblePhase += dt * (f.kind === 'jellyfish' ? 3.8 : 2.6);
+    f.wobblePhase += dt * (f.kind === 'jellyfish' ? 4.2 : 3.1);
     f.x += f.vx * dt;
-    const amp = f.kind === 'octopus' ? 14 : f.kind === 'jellyfish' ? 10 : 5;
+    const amp = f.kind === 'octopus' ? 14 : f.kind === 'jellyfish' ? 10 : 5.5;
     f.y = f.baseY + Math.sin(f.wobblePhase) * amp;
 
-    // Magnet attraction from casting hooks!
+    // Shark creates wake bubbles
+    if (f.kind === 'shark' && Math.random() < dt * 14) {
+      world.particles.push({
+        x: f.x - f.dir * 42,
+        y: f.y + (Math.random() - 0.5) * 10,
+        vx: -f.dir * 25,
+        vy: -12,
+        size: 3 + Math.random() * 3,
+        color: 'rgba(224, 242, 254, 0.55)',
+        life: 0.7,
+        maxLife: 0.7,
+        kind: 'bubble',
+      });
+    }
+
+    // Magnet attraction
     (['totti', 'emy'] as PlayerId[]).forEach((pid) => {
       const ang = world.anglers[pid];
       if (ang.magnetTimer > 0 && ang.phase === 'casting' && f.kind !== 'jellyfish' && f.kind !== 'boot') {
         const dx = ang.hookX - f.x;
         const dy = ang.hookY - f.y;
         const dist = Math.hypot(dx, dy);
-        if (dist < 150 && dist > 6) {
-          const pull = (f.kind === 'shark' ? 65 : 155) * dt;
+        if (dist < 165 && dist > 6) {
+          const pull = (f.kind === 'shark' ? 95 : 210) * dt;
           f.x += (dx / dist) * pull;
           f.y += (dy / dist) * pull;
           f.baseY = f.y;
@@ -643,12 +757,11 @@ export function stepWorld(world: GameWorld, rawDt: number, callbacks?: EngineCal
       }
     });
 
-    if ((f.dir === 1 && f.x > WORLD_W + 90) || (f.dir === -1 && f.x < -90)) {
+    if ((f.dir === 1 && f.x > WORLD_W + 95) || (f.dir === -1 && f.x < -95)) {
       world.fishes.splice(i, 1);
     }
   }
 
-  // Step Bot AI if active
   stepBotAI(world, dt, callbacks);
 
   // Update each angler
@@ -660,6 +773,8 @@ export function stepWorld(world: GameWorld, rawDt: number, callbacks?: EngineCal
 
     if (ang.turboTimer > 0) ang.turboTimer = Math.max(0, ang.turboTimer - dt);
     if (ang.magnetTimer > 0) ang.magnetTimer = Math.max(0, ang.magnetTimer - dt);
+    if (ang.reelBoostTimer > 0) ang.reelBoostTimer = Math.max(0, ang.reelBoostTimer - dt);
+    if (ang.castAnimTimer > 0) ang.castAnimTimer = Math.max(0, ang.castAnimTimer - dt);
     if (ang.emotionTimer > 0) {
       ang.emotionTimer -= dt;
       if (ang.emotionTimer <= 0) ang.emotion = 'idle';
@@ -678,9 +793,9 @@ export function stepWorld(world: GameWorld, rawDt: number, callbacks?: EngineCal
     }
 
     if (ang.phase === 'swinging') {
-      const minA = pid === 'totti' ? 0.34 : 0.72;
-      const maxA = pid === 'totti' ? 2.42 : 2.8;
-      const swingSpeed = 1.48;
+      const minA = pid === 'totti' ? 0.32 : 0.68;
+      const maxA = pid === 'totti' ? 2.46 : 2.82;
+      const swingSpeed = 1.92;
       ang.angle += ang.swingDir * swingSpeed * dt;
       if (ang.angle >= maxA) {
         ang.angle = maxA;
@@ -689,48 +804,55 @@ export function stepWorld(world: GameWorld, rawDt: number, callbacks?: EngineCal
         ang.angle = minA;
         ang.swingDir = 1;
       }
-      ang.lineLength = 42;
+      ang.lineLength = 46;
       ang.hookX = pos.rodTipX + Math.cos(ang.angle) * ang.lineLength;
       ang.hookY = pos.rodTipY + Math.sin(ang.angle) * ang.lineLength;
+      ang.wasUnderwater = false;
+      ang.aimLockedFishId = findAimTarget(world, pid, ang);
       return;
     }
 
+    ang.aimLockedFishId = null;
+
     if (ang.phase === 'casting') {
-      const castSpeed = 420 * rod.castSpeedMult * (ang.turboTimer > 0 ? 1.45 : 1);
+      const castSpeed = 620 * rod.castSpeedMult * (ang.turboTimer > 0 ? 1.45 : 1);
       ang.lineLength += castSpeed * dt;
       ang.hookX = pos.rodTipX + Math.cos(ang.angle) * ang.lineLength;
       ang.hookY = pos.rodTipY + Math.sin(ang.angle) * ang.lineLength;
 
-      // Bounds check
+      // Water surface splash on entry!
+      if (!ang.wasUnderwater && ang.hookY >= WATER_Y) {
+        ang.wasUnderwater = true;
+        addRipple(world, ang.hookX, 40);
+        spawnParticles(world, ang.hookX, WATER_Y, 9, 'splash', ['#ffffff', '#bae6fd', '#38bdf8']);
+      }
+
       if (
-        ang.hookX < 18 ||
-        ang.hookX > WORLD_W - 18 ||
-        ang.hookY > WORLD_H - 16 ||
-        ang.lineLength > 590
+        ang.hookX < 14 ||
+        ang.hookX > WORLD_W - 14 ||
+        ang.hookY > WORLD_H - 14 ||
+        ang.lineLength > 540
       ) {
         ang.phase = 'reeling';
         ang.combo = 0;
         return;
       }
 
-      // Collision with sea creatures
-      const hookR = 14 + rod.hookRadiusBonus;
+      const hookR = 16 + rod.hookRadiusBonus;
       for (const fish of world.fishes) {
         if (fish.caughtBy) continue;
         const dist = Math.hypot(fish.x - ang.hookX, fish.y - ang.hookY);
         if (dist <= fish.radius + hookR) {
           if (fish.kind === 'jellyfish') {
-            // Electric shock!
             ang.phase = 'stunned';
-            ang.stunTimer = 1.45;
+            ang.stunTimer = 1.15;
             ang.combo = 0;
             ang.score = Math.max(0, ang.score - 20);
             ang.emotion = 'shock';
-            ang.emotionTimer = 1.5;
+            ang.emotionTimer = 1.3;
             sound.playZap();
             addFloatingText(world, ang.hookX, ang.hookY - 12, '⚡ -20!', '#fde047', 1.2);
-            spawnParticles(world, ang.hookX, ang.hookY, 12, 'spark', ['#fde047', '#38bdf8']);
-            // Remove jellyfish after shock
+            spawnParticles(world, ang.hookX, ang.hookY, 14, 'spark', ['#fde047', '#38bdf8']);
             const idx = world.fishes.indexOf(fish);
             if (idx >= 0) world.fishes.splice(idx, 1);
             return;
@@ -741,14 +863,15 @@ export function stepWorld(world: GameWorld, rawDt: number, callbacks?: EngineCal
 
           if (fish.kind === 'shark') {
             ang.phase = 'shark_duel';
-            ang.sharkProgress = 36;
+            ang.sharkProgress = 42;
             ang.emotion = 'intense';
-            ang.emotionTimer = 4;
+            ang.emotionTimer = 4.5;
             world.shakeTimer = 0.35;
-            world.shakeIntensity = 6;
+            world.shakeIntensity = 6.5;
             sound.playSharkAlert();
+            addRipple(world, fish.x, 65);
             world.banner = {
-              text: `🦈 ${world.profiles[pid].name} مسك القرش! شدّ بسرعة قبل ما يهرب!!`,
+              text: `🦈 ${world.profiles[pid].name} مسك القرش! اضغط بسرعة لشدّه!!`,
               kind: 'shark',
               timer: 3.5,
             };
@@ -756,7 +879,7 @@ export function stepWorld(world: GameWorld, rawDt: number, callbacks?: EngineCal
           }
 
           ang.phase = 'reeling';
-          spawnParticles(world, fish.x, fish.y, 7, 'splash', ['#ffffff', '#bae6fd']);
+          spawnParticles(world, fish.x, fish.y, 8, 'bubble', ['#ffffff', '#bae6fd']);
           return;
         }
       }
@@ -771,40 +894,40 @@ export function stepWorld(world: GameWorld, rawDt: number, callbacks?: EngineCal
         return;
       }
 
-      const drain = Math.max(10.5, 17.5 - rod.sharkPowerBonus * 6.5);
+      const drain = Math.max(8.5, 13.5 - rod.sharkPowerBonus * 5.5);
       ang.sharkProgress -= drain * dt;
 
-      // Visually pull the shark toward the bridge proportional to sharkProgress
-      const targetLen = Math.max(55, 420 * (1 - ang.sharkProgress / 105));
-      ang.lineLength += (targetLen - ang.lineLength) * Math.min(1, dt * 8);
+      const targetLen = Math.max(58, 390 * (1 - ang.sharkProgress / 104));
+      ang.lineLength += (targetLen - ang.lineLength) * Math.min(1, dt * 10);
       ang.hookX = pos.rodTipX + Math.cos(ang.angle) * ang.lineLength;
       ang.hookY = pos.rodTipY + Math.sin(ang.angle) * ang.lineLength;
-      shark.x = ang.hookX + Math.sin(world.elapsed * 28) * 6;
-      shark.y = ang.hookY + Math.cos(world.elapsed * 24) * 4;
+      shark.x = ang.hookX + Math.sin(world.elapsed * 32) * 7;
+      shark.y = ang.hookY + Math.cos(world.elapsed * 26) * 5;
 
       if (ang.sharkProgress >= 100) {
-        // INSTANT ROUND WIN!!
         ang.score += 500;
         ang.catches += 1;
-        ang.pearlsEarned += 85;
+        ang.pearlsEarned += 90;
         ang.emotion = 'happy';
         ang.emotionTimer = 5;
         callbacks?.onFishCaught?.('shark', pid);
-        addFloatingText(world, pos.x, pos.y - 60, '🦈 فوز بالقرش!! 👑', '#fde047', 1.45);
+        addFloatingText(world, pos.rodTipX, WATER_Y + 28, '🦈 فوز بالقرش!! 👑', '#fde047', 1.45);
         finishRound(world, pid, 'shark', pid, callbacks);
         return;
       }
 
       if (ang.sharkProgress <= 0) {
-        // Shark escaped!
         shark.caughtBy = null;
-        shark.vx = shark.dir * 260;
+        shark.vx = shark.dir * 270;
         ang.caughtFishId = null;
         ang.phase = 'reeling';
         ang.emotion = 'shock';
-        ang.emotionTimer = 1.4;
+        ang.emotionTimer = 1.3;
         addFloatingText(world, ang.hookX, ang.hookY, 'أفلت القرش! 😅', '#f87171', 1.15);
-        spawnParticles(world, ang.hookX, ang.hookY, 14, 'splash', ['#ffffff', '#38bdf8']);
+        spawnParticles(world, ang.hookX, Math.min(ang.hookY, WATER_Y + 12), 16, 'splash', [
+          '#ffffff',
+          '#38bdf8',
+        ]);
       }
       return;
     }
@@ -814,14 +937,30 @@ export function stepWorld(world: GameWorld, rawDt: number, callbacks?: EngineCal
         ang.caughtFishId !== null
           ? world.fishes.find((f) => f.id === ang.caughtFishId) ?? null
           : null;
-      const weight = fish ? SPECIES_BY_KIND[fish.kind].weight : 0.65;
-      const reelSpeed = (340 / weight) * rod.reelSpeedMult * (ang.turboTimer > 0 ? 1.65 : 1);
+      const weight = fish ? SPECIES_BY_KIND[fish.kind].weight : 0.62;
+      const baseSpeed = fish ? 520 / weight : 760;
+      const boostMult = ang.reelBoostTimer > 0 ? 1.55 : 1.0;
+      const reelSpeed =
+        baseSpeed * rod.reelSpeedMult * (ang.turboTimer > 0 ? 1.65 : 1) * boostMult;
 
       ang.lineLength -= reelSpeed * dt;
-      if (ang.lineLength <= 42) {
-        ang.lineLength = 42;
-        ang.hookX = pos.rodTipX + Math.cos(ang.angle) * 42;
-        ang.hookY = pos.rodTipY + Math.sin(ang.angle) * 42;
+      const nextY = pos.rodTipY + Math.sin(ang.angle) * ang.lineLength;
+
+      // Water surface splash on exit with a fish!
+      if (ang.wasUnderwater && nextY < WATER_Y) {
+        ang.wasUnderwater = false;
+        addRipple(world, ang.hookX, fish ? 50 : 28);
+        spawnParticles(world, ang.hookX, WATER_Y, fish ? 12 : 5, 'splash', [
+          '#ffffff',
+          '#e0f2fe',
+          '#38bdf8',
+        ]);
+      }
+
+      if (ang.lineLength <= 46) {
+        ang.lineLength = 46;
+        ang.hookX = pos.rodTipX + Math.cos(ang.angle) * 46;
+        ang.hookY = pos.rodTipY + Math.sin(ang.angle) * 46;
         ang.phase = 'swinging';
 
         if (fish) {
@@ -835,11 +974,11 @@ export function stepWorld(world: GameWorld, rawDt: number, callbacks?: EngineCal
             ang.pearlsEarned += sp.pearls;
             ang.combo = 0;
             ang.emotion = 'shock';
-            ang.emotionTimer = 1.2;
+            ang.emotionTimer = 1.1;
             sound.playTap();
             addFloatingText(
               world,
-              pos.rodTipX + (pid === 'totti' ? 28 : -28),
+              pos.rodTipX + (pid === 'totti' ? 24 : -24),
               WATER_Y + 34,
               '👢 جزمة! +5',
               '#fcd34d',
@@ -854,11 +993,14 @@ export function stepWorld(world: GameWorld, rawDt: number, callbacks?: EngineCal
           const comboMult =
             ang.combo >= 4 ? 1.6 : ang.combo === 3 ? 1.35 : ang.combo === 2 ? 1.15 : 1.0;
           const feverMult = world.loveFeverTimer > 0 ? 1.5 : 1.0;
-          const pts = Math.round(sp.points * (1 + bait.pointsBonus) * comboMult * feverMult);
+          const frenzyMult = world.timeLeft <= 15 ? 2.0 : 1.0;
+          const pts = Math.round(
+            sp.points * (1 + bait.pointsBonus) * comboMult * feverMult * frenzyMult
+          );
           ang.score += pts;
           ang.pearlsEarned += sp.pearls;
           ang.emotion = 'happy';
-          ang.emotionTimer = 1.3;
+          ang.emotionTimer = 1.25;
           callbacks?.onFishCaught?.(fish.kind, pid);
 
           if (sp.rarity === 'epic' || sp.rarity === 'rare') {
@@ -868,36 +1010,36 @@ export function stepWorld(world: GameWorld, rawDt: number, callbacks?: EngineCal
           }
 
           const label =
-            ang.combo >= 2 ? `${sp.emoji} +${pts} (×${ang.combo} كومبو!)` : `${sp.emoji} +${pts}`;
+            ang.combo >= 2 ? `${sp.emoji} +${pts} (×${ang.combo}!)` : `${sp.emoji} +${pts}`;
           addFloatingText(
             world,
-            pos.rodTipX + (pid === 'totti' ? 32 : -32),
+            pos.rodTipX + (pid === 'totti' ? 26 : -26),
             WATER_Y + 36,
             label,
             pid === 'totti' ? '#7dd3fc' : '#fda4af',
-            ang.combo >= 3 ? 1.2 : 1.05
+            ang.combo >= 3 || frenzyMult > 1 ? 1.22 : 1.05
           );
-          spawnParticles(world, pos.x, pos.y - 25, 10, 'heart', ['#fb7185', '#fde047', '#38bdf8']);
+          spawnParticles(world, pos.x, pos.y - 32, 10, 'heart', ['#fb7185', '#fde047', '#38bdf8']);
 
           if (fish.kind === 'love_koi') {
             world.loveFeverTimer = 6.5;
             world.banner = {
               text: '💖 حمّى الحب! كل السمك ×1.5 نقاط لمدة 6 ثواني! ✨',
               kind: 'fever',
-              timer: 3.5,
+              timer: 3.4,
             };
           } else if (fish.kind === 'chest') {
             handleChestBonus(
               world,
               pid,
-              { x: pos.rodTipX + (pid === 'totti' ? 40 : -40), y: WATER_Y + 70 },
+              { x: pos.rodTipX + (pid === 'totti' ? 32 : -32), y: WATER_Y + 68 },
               callbacks
             );
           }
         }
       } else {
         ang.hookX = pos.rodTipX + Math.cos(ang.angle) * ang.lineLength;
-        ang.hookY = pos.rodTipY + Math.sin(ang.angle) * ang.lineLength;
+        ang.hookY = nextY;
         if (fish) {
           fish.x = ang.hookX;
           fish.y = ang.hookY;
@@ -921,6 +1063,7 @@ export interface SerializedSnapshot {
   elapsed: number;
   finished: boolean;
   loveFeverTimer: number;
+  frenzyTriggered: boolean;
   banner: EngineBanner | null;
   anglers: Record<PlayerId, AnglerRuntime>;
   fishes: FishEntity[];
@@ -932,6 +1075,7 @@ export function serializeSnapshot(world: GameWorld): SerializedSnapshot {
     elapsed: world.elapsed,
     finished: world.finished,
     loveFeverTimer: world.loveFeverTimer,
+    frenzyTriggered: world.frenzyTriggered,
     banner: world.banner,
     anglers: world.anglers,
     fishes: world.fishes,
@@ -943,6 +1087,7 @@ export function applySnapshot(world: GameWorld, snap: SerializedSnapshot) {
   world.elapsed = snap.elapsed;
   world.finished = snap.finished;
   world.loveFeverTimer = snap.loveFeverTimer;
+  world.frenzyTriggered = snap.frenzyTriggered;
   world.banner = snap.banner;
   world.anglers = snap.anglers;
   world.fishes = snap.fishes;

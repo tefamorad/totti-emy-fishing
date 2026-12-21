@@ -1,4 +1,6 @@
 import React, { useState } from 'react';
+import tottiAvatar from '../assets/totti.jpg';
+import emyAvatar from '../assets/emy.jpg';
 import { BAIT_ITEMS, HAT_ITEMS, POWERUP_ITEMS, ROD_ITEMS, THEME_ITEMS } from '../game/catalog';
 import { sound } from '../game/sound';
 import {
@@ -43,22 +45,26 @@ export const ShopScreen: React.FC<ShopScreenProps> = ({ state, onChangeState }) 
           <button
             type="button"
             className={`seg-btn ${selectedPlayer === 'totti' ? 'totti-active' : ''}`}
+            style={{ display: 'inline-flex', alignItems: 'center', justifyContent: 'center', gap: 7 }}
             onClick={() => {
               sound.playTap();
               setSelectedPlayer('totti');
             }}
           >
-            🧢 متجر توتي (🪙 {state.players.totti.pearls})
+            <img src={tottiAvatar} alt="توتي" className="mini-avatar" />
+            <span>توتي (🪙 {state.players.totti.pearls})</span>
           </button>
           <button
             type="button"
             className={`seg-btn ${selectedPlayer === 'emy' ? 'emy-active' : ''}`}
+            style={{ display: 'inline-flex', alignItems: 'center', justifyContent: 'center', gap: 7 }}
             onClick={() => {
               sound.playTap();
               setSelectedPlayer('emy');
             }}
           >
-            🌺 متجر إيمي (🪙 {state.players.emy.pearls})
+            <img src={emyAvatar} alt="إيمي" className="mini-avatar" />
+            <span>إيمي (🪙 {state.players.emy.pearls})</span>
           </button>
         </div>
 

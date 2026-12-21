@@ -10,6 +10,8 @@ import {
   Play,
   Sparkles,
 } from 'lucide-react';
+import tottiAvatar from './assets/totti.jpg';
+import emyAvatar from './assets/emy.jpg';
 import { AlbumScreen } from './components/AlbumScreen';
 import { GameArena } from './components/GameArena';
 import { OnlineRoomModal } from './components/OnlineRoomModal';
@@ -183,22 +185,26 @@ export function App() {
           />
         ) : (
           <>
-            {/* Top Mobile App Header */}
+            {/* Sleek Single-Row Mobile Header */}
             <header className="topbar">
               <div className="brand-group">
                 <div className="brand-emblem">🎣</div>
                 <div>
-                  <div className="brand-title">صنارة توتي وإيمي</div>
-                  <div className="brand-sub">تحدي الجسر والقرش الأسطوري 🦈</div>
+                  <div className="brand-title">توتي وإيمي</div>
+                  <div className="brand-sub">تحدي الجسر v2 🦈</div>
                 </div>
               </div>
 
               <div className="wallet-strip">
                 <span className="wallet-chip totti" title="لؤلؤ توتي">
-                  🧢 {state.players.totti.pearls} 🪙
+                  <img src={tottiAvatar} alt="توتي" className="mini-avatar" />
+                  <span>{state.players.totti.pearls}</span>
+                  <span>🪙</span>
                 </span>
                 <span className="wallet-chip emy" title="لؤلؤ إيمي">
-                  🌺 {state.players.emy.pearls} 🪙
+                  <img src={emyAvatar} alt="إيمي" className="mini-avatar" />
+                  <span>{state.players.emy.pearls}</span>
+                  <span>🪙</span>
                 </span>
                 <button
                   type="button"
@@ -206,7 +212,7 @@ export function App() {
                   aria-label="تبديل الصوت"
                   onClick={toggleSound}
                 >
-                  {state.soundEnabled ? <Volume2 size={18} /> : <VolumeX size={18} />}
+                  {state.soundEnabled ? <Volume2 size={17} /> : <VolumeX size={17} />}
                 </button>
               </div>
             </header>
@@ -215,25 +221,29 @@ export function App() {
             <main className="screen-body">
               {activeTab === 'home' && (
                 <div className="screen-stack">
-                  {/* Hero Scenic Card */}
+                  {/* Hero Scenic Card with Illustrated Portraits + Instant Start */}
                   <section className="hero-pier-card">
                     <div className="hero-pier-header">
                       <div>
                         <h1 className="hero-heading">توتي ضد إيمي على الجسر! 🌅</h1>
                         <p className="hero-desc">
-                          كل واحد بيقف في طرف الجسر بسنارته… اللي يجمع نقط أكتر يفوز، واللي يصطاد
-                          <strong> القرش الأسطوري 🦈</strong> يكسب الجولة فوراً!
+                          رمي أسرع وسحب تفاعلي! اضغط باستمرار للسحب السريع — واللي يصطاد{' '}
+                          <strong>القرش الأسطوري 🦈</strong> يكسب الجولة فوراً!
                         </p>
                       </div>
                     </div>
 
                     <div className="hero-scoreboard">
                       <div className="couple-badge">
-                        <div className="avatar-circle totti">🧢</div>
+                        <div className="avatar-circle totti">
+                          <img src={tottiAvatar} alt="توتي" />
+                        </div>
                         <div>
                           <div className="couple-name">توتي</div>
                           <div className="couple-meta">
-                            🏆 {state.players.totti.wins} فوز • 🦈 {state.players.totti.sharksCaught} قرش
+                            🏆 {state.players.totti.wins} فوز
+                            <br />
+                            🦈 {state.players.totti.sharksCaught} قرش
                           </div>
                         </div>
                       </div>
@@ -244,22 +254,65 @@ export function App() {
                       </div>
 
                       <div className="couple-badge emy-side">
-                        <div className="avatar-circle emy">🌺</div>
+                        <div className="avatar-circle emy">
+                          <img src={emyAvatar} alt="إيمي" />
+                        </div>
                         <div>
                           <div className="couple-name">إيمي</div>
                           <div className="couple-meta">
-                            🏆 {state.players.emy.wins} فوز • 🦈 {state.players.emy.sharksCaught} قرش
+                            🏆 {state.players.emy.wins} فوز
+                            <br />
+                            🦈 {state.players.emy.sharksCaught} قرش
                           </div>
                         </div>
                       </div>
                     </div>
+
+                    <div style={{ marginTop: 12 }}>
+                      <button
+                        id="start-fishing-btn"
+                        type="button"
+                        className="btn-primary"
+                        onClick={startGame}
+                      >
+                        <Play size={22} fill="currentColor" />
+                        {playMode === 'online'
+                          ? 'افتح الغرفة الأونلاين 🌐'
+                          : 'ابدأ الصيد دلوقتي! 🎣'}
+                      </button>
+                    </div>
                   </section>
 
-                  {/* Play Mode Picker */}
+                  {/* Compact Play Mode & Rounds Picker */}
                   <section className="card">
                     <div className="card-title-row">
-                      <h2 className="card-title">🎮 اختاروا طريقة اللعب</h2>
-                      <span className="card-hint">تعمل على الموبايل واللابتوب</span>
+                      <h2 className="card-title">🎮 طريقة اللعب والجولات</h2>
+                      <span className="card-hint">
+                        {totalRounds === 1 ? '⚡ جولة سريعة' : '🏆 أفضل من 3'}
+                      </span>
+                    </div>
+
+                    <div className="segmented-row" style={{ marginBottom: 10 }}>
+                      <button
+                        type="button"
+                        className={`seg-btn ${totalRounds === 1 ? 'active' : ''}`}
+                        onClick={() => {
+                          sound.playTap();
+                          setTotalRounds(1);
+                        }}
+                      >
+                        ⚡ جولة واحدة (60ث)
+                      </button>
+                      <button
+                        type="button"
+                        className={`seg-btn ${totalRounds === 3 ? 'active' : ''}`}
+                        onClick={() => {
+                          sound.playTap();
+                          setTotalRounds(3);
+                        }}
+                      >
+                        🏆 تحدي 3 جولات
+                      </button>
                     </div>
 
                     <div className="mode-grid">
@@ -277,7 +330,7 @@ export function App() {
                         </div>
                         <div className="mode-title">توتي ضد إيمي (نفس الجهاز)</div>
                         <p className="mode-desc">
-                          قاعدين مع بعض! لكل واحد زراره وقدراته في نفس الشاشة (أو Space و Enter على اللابتوب).
+                          كل واحد ليه زراره وقدراته في نفس الشاشة بلمس متزامن فوري!
                         </p>
                       </button>
 
@@ -293,9 +346,9 @@ export function App() {
                           <span className="mode-emoji">🌐📲</span>
                           <span className="mode-tag">موبايلين أونلاين</span>
                         </div>
-                        <div className="mode-title">غرفة خاصة بكود (موبايلين)</div>
+                        <div className="mode-title">غرفة خاصة بكود</div>
                         <p className="mode-desc">
-                          كل واحد في بيته؟ اعمل غرفة بكود من 4 أرقام والعبوا لايف قصاد بعض على الجسر!
+                          اعمل كود من 4 أرقام والعبوا لايف من موبايلين مختلفين!
                         </p>
                       </button>
 
@@ -313,28 +366,27 @@ export function App() {
                         </div>
                         <div className="mode-title">لعب فردي ضد البوت</div>
                         <p className="mode-desc">
-                          اتمرّن وجمّع لؤلؤ عشان تشتري سنارة القبطان الذهبية قبل ما تلاعب التاني!
+                          اتمرّن وجمّع لؤلؤ للسنارات والقدرات في المتجر!
                         </p>
                       </button>
                     </div>
 
-                    {/* Bot Options */}
                     {playMode === 'bot' && (
-                      <div style={{ marginTop: 14, display: 'flex', flexDirection: 'column', gap: 10 }}>
+                      <div style={{ marginTop: 12, display: 'flex', flexDirection: 'column', gap: 8 }}>
                         <div className="segmented-row">
                           <button
                             type="button"
                             className={`seg-btn ${humanSide === 'totti' ? 'totti-active' : ''}`}
                             onClick={() => setHumanSide('totti')}
                           >
-                            العب بشخصية توتي 🧢
+                            العب بتوتي 🧢
                           </button>
                           <button
                             type="button"
                             className={`seg-btn ${humanSide === 'emy' ? 'emy-active' : ''}`}
                             onClick={() => setHumanSide('emy')}
                           >
-                            العب بشخصية إيمي 🌺
+                            العب بإيمي 🌺
                           </button>
                         </div>
                         <div className="segmented-row">
@@ -359,54 +411,13 @@ export function App() {
                     )}
                   </section>
 
-                  {/* Match Length + Launch */}
-                  <section className="card">
-                    <div className="card-title-row">
-                      <h2 className="card-title">⏱️ نظام المباراة</h2>
-                      <span className="card-hint">كل جولة 60 ثانية + قرش مفاجئ 🦈</span>
-                    </div>
-
-                    <div className="segmented-row" style={{ marginBottom: 14 }}>
-                      <button
-                        type="button"
-                        className={`seg-btn ${totalRounds === 1 ? 'active' : ''}`}
-                        onClick={() => {
-                          sound.playTap();
-                          setTotalRounds(1);
-                        }}
-                      >
-                        ⚡ جولة واحدة سريعة
-                      </button>
-                      <button
-                        type="button"
-                        className={`seg-btn ${totalRounds === 3 ? 'active' : ''}`}
-                        onClick={() => {
-                          sound.playTap();
-                          setTotalRounds(3);
-                        }}
-                      >
-                        🏆 تحدي 3 جولات (الأفضل من 3)
-                      </button>
-                    </div>
-
-                    <button
-                      id="start-fishing-btn"
-                      type="button"
-                      className="btn-primary"
-                      onClick={startGame}
-                    >
-                      <Play size={22} fill="currentColor" />
-                      {playMode === 'online' ? 'افتح الغرفة الأونلاين 🌐' : 'ابدأ الصيد دلوقتي! 🎣'}
-                    </button>
-                  </section>
-
-                  {/* Quick Tips Card */}
+                  {/* v2.0 New Gameplay Tips */}
                   <section className="card" style={{ background: 'var(--gold-soft)' }}>
-                    <div className="card-title" style={{ fontSize: '0.94rem', marginBottom: 6 }}>
-                      <Sparkles size={17} color="#d97706" /> إضافات وتفنين جوه اللعبة:
+                    <div className="card-title" style={{ fontSize: '0.92rem', marginBottom: 5 }}>
+                      <Sparkles size={16} color="#d97706" /> الجديد في التحديث السريع v2.0:
                     </div>
-                    <p style={{ fontSize: '0.8rem', lineHeight: 1.65, color: '#78350f', fontWeight: 700 }}>
-                      🦈 <strong>القرش الأسطوري:</strong> لما يمسك في خطافك اضغط بسرعة لشدّه — لو طلعته تكسب الجولة فوراً! • 💖 <strong>سمكة القلوب:</strong> تفعّل حمّى الحب ×1.5 نقاط • 🎁 <strong>صندوق الكنز:</strong> مفاجآت عشوائية • ❄️ <strong>رشة التجميد:</strong> مقلب لطيف يوقف سنارة التاني 3 ثواني!
+                    <p style={{ fontSize: '0.78rem', lineHeight: 1.6, color: '#78350f', fontWeight: 700 }}>
+                      ⚡ <strong>اضغط أسرع للسحب:</strong> بعد ما السمكة تمسك في خطافك اضغط بسرعة عشان تطلعها أسرع! • 🔥 <strong>آخر 15 ثانية (جنون الصيد):</strong> كل النقاط ×2 مع سرب سمك ذهبي! • 🦈 <strong>معركة القرش:</strong> شدّ بسرعة وتكسب الجولة فوراً!
                     </p>
                   </section>
                 </div>

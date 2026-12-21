@@ -1,6 +1,8 @@
 import React, { useEffect, useRef, useState } from 'react';
 import type { DataConnection } from 'peerjs';
 import { Volume2, VolumeX, LogOut, Sparkles, RotateCcw } from 'lucide-react';
+import tottiAvatar from '../assets/totti.jpg';
+import emyAvatar from '../assets/emy.jpg';
 import {
   applySnapshot,
   createWorld,
@@ -188,11 +190,10 @@ export const GameArena: React.FC<GameArenaProps> = ({
             onRoundEnd: handleRoundEnd,
           });
         } else {
-          // Guest still animates local elapsed time smoothly
           w.elapsed += Math.min(dt, 0.05);
         }
 
-        // Render canvas with crisp DPR scaling
+        // Uniform aspect-preserving DPR scaling — zero squishing on portrait phones!
         const canvas = canvasRef.current;
         if (canvas) {
           const rect = canvas.getBoundingClientRect();
@@ -205,9 +206,17 @@ export const GameArena: React.FC<GameArenaProps> = ({
           }
           const ctx = canvas.getContext('2d');
           if (ctx) {
+            const scale = Math.min(canvas.width / WORLD_W, canvas.height / WORLD_H);
+            const offsetX = (canvas.width - WORLD_W * scale) / 2;
+            const visibleWorldH = canvas.height / scale;
+            const extraH = Math.max(0, visibleWorldH - WORLD_H);
+            const extraTop = extraH * 0.25;
+            const extraBottom = extraH * 0.75;
+
             ctx.save();
-            ctx.scale(canvas.width / WORLD_W, canvas.height / WORLD_H);
-            renderWorld(ctx, w);
+            ctx.translate(offsetX, extraTop * scale);
+            ctx.scale(scale, scale);
+            renderWorld(ctx, w, extraTop, extraBottom);
             ctx.restore();
           }
         }
@@ -380,12 +389,18 @@ export const GameArena: React.FC<GameArenaProps> = ({
               ? `❄️ ${profiles[pid].name} متجمّد!`
               : isShark
               ? `🦈 شدّ القرش بسرعة يا ${profiles[pid].name}!!`
+              : hud.phases[pid] === 'reeling'
+              ? `⚡ اضغط أسرع للسحب!`
               : isCastingOrReeling
-              ? `🎣 جاري السحب...`
+              ? `🎣 الصنارة نازلة...`
               : `🎣 ارمي يا ${profiles[pid].name}!`}
           </span>
           <span className="cast-key-hint">
-            {isShark ? 'اضغط بسرعة متتالية!' : `اختصار اللابتوب: ${keyHint}`}
+            {isShark
+              ? 'اضغط بسرعة متتالية!'
+              : hud.phases[pid] === 'reeling'
+              ? 'كل ضغطة تسرّع السحب!'
+              : `اختصار اللابتوب: ${keyHint}`}
           </span>
         </button>
 
@@ -438,56 +453,64 @@ export const GameArena: React.FC<GameArenaProps> = ({
         <div className="hud-player">
           <div className="hud-pill totti">
             <span className="hud-name">
-              🧢 توتي {hud.combos.totti >= 2 ? `🔥×${hud.combos.totti}` : ''}
+              <img src={tottiAvatar} alt="توتي" className="mini-avatar" />
+              توتي {hud.combos.totti >= 2 ? `🔥×${hud.combos.totti}` : ''}
             </span>
             <span className="hud-score">{hud.scores.totti}</span>
           </div>
           {totalRounds > 1 && (
-            <span style={{ fontSize: '0.8rem', fontWeight: 800, color: '#7dd3fc' }}>
+            <span style={{ fontSize: '0.78rem', fontWeight: 800, color: '#7dd3fc', whiteSpace: 'nowrap' }}>
               🏆 {seriesWins.totti}
             </span>
           )}
         </div>
 
         <div className="hud-center">
-          <div className={`hud-timer ${hud.timeLeft <= 10 ? 'urgent' : ''}`}>
-            00:{String(hud.timeLeft).padStart(2, '0')}
+          <div style={{ display: 'flex', alignItems: 'center', gap: 5 }}>
+            <button
+              type="button"
+              className="icon-btn"
+              title="رجوع للرئيسية"
+              onClick={onExit}
+              style={{ width: 28, height: 28, borderRadius: 9 }}
+            >
+              <LogOut size={14} />
+            </button>
+            <div className={`hud-timer ${hud.timeLeft <= 15 ? 'urgent' : ''}`}>
+              00:{String(hud.timeLeft).padStart(2, '0')}
+            </div>
+            <button
+              type="button"
+              className="icon-btn"
+              title="الصوت"
+              onClick={onToggleSound}
+              style={{ width: 28, height: 28, borderRadius: 9 }}
+            >
+              {soundEnabled ? <Volume2 size={14} /> : <VolumeX size={14} />}
+            </button>
           </div>
           <span className="hud-round">
-            {totalRounds > 1 ? `جولة ${roundNumber} من ${totalRounds}` : 'جولة سريعة'}
+            {hud.timeLeft <= 15
+              ? '🔥 نقاط ×2 !!'
+              : totalRounds > 1
+              ? `جولة ${roundNumber} من ${totalRounds}`
+              : 'جولة سريعة'}
           </span>
         </div>
 
         <div className="hud-player emy-side">
           <div className="hud-pill emy">
             <span className="hud-name">
-              🌺 إيمي {hud.combos.emy >= 2 ? `🔥×${hud.combos.emy}` : ''}
+              <img src={emyAvatar} alt="إيمي" className="mini-avatar" />
+              إيمي {hud.combos.emy >= 2 ? `🔥×${hud.combos.emy}` : ''}
             </span>
             <span className="hud-score">{hud.scores.emy}</span>
           </div>
           {totalRounds > 1 && (
-            <span style={{ fontSize: '0.8rem', fontWeight: 800, color: '#fda4af' }}>
+            <span style={{ fontSize: '0.78rem', fontWeight: 800, color: '#fda4af', whiteSpace: 'nowrap' }}>
               {seriesWins.emy} 🏆
             </span>
           )}
-          <button
-            type="button"
-            className="icon-btn"
-            title="الصوت"
-            onClick={onToggleSound}
-            style={{ width: 32, height: 32 }}
-          >
-            {soundEnabled ? <Volume2 size={16} /> : <VolumeX size={16} />}
-          </button>
-          <button
-            type="button"
-            className="icon-btn"
-            title="رجوع للرئيسية"
-            onClick={onExit}
-            style={{ width: 32, height: 32 }}
-          >
-            <LogOut size={16} />
-          </button>
         </div>
       </header>
 
