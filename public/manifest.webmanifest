@@ -1,0 +1,19 @@
+{
+  "name": "صنارة توتي وإيمي | Totti & Emy Fishing",
+  "short_name": "توتي وإيمي",
+  "description": "لعبة صيد سمك ممتعة لشخصين على الجسر بين توتي وإيمي — متجر وترقيات وقرش الجولة وعجلة مكافآت للكوبلز!",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#0b2538",
+  "theme_color": "#0e7490",
+  "lang": "ar",
+  "dir": "rtl",
+  "icons": [
+    {
+      "src": "/icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}
