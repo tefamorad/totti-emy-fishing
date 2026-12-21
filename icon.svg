@@ -1,0 +1,23 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128">
+  <defs>
+    <linearGradient id="sky" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#f97316"/>
+      <stop offset="50%" stop-color="#fb923c"/>
+      <stop offset="100%" stop-color="#0ea5e9"/>
+    </linearGradient>
+    <linearGradient id="sea" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#06b6d4"/>
+      <stop offset="100%" stop-color="#0c4a6e"/>
+    </linearGradient>
+  </defs>
+  <rect width="128" height="128" rx="28" fill="url(#sky)"/>
+  <circle cx="64" cy="48" r="22" fill="#fef08a" opacity="0.92"/>
+  <path d="M0 68 Q32 58 64 68 T128 68 L128 128 L0 128 Z" fill="url(#sea)"/>
+  <path d="M22 66 L106 66 L106 74 L22 74 Z" fill="#92400e"/>
+  <rect x="30" y="74" width="6" height="18" fill="#78350f"/>
+  <rect x="92" y="74" width="6" height="18" fill="#78350f"/>
+  <path d="M64 38 C58 28 44 30 44 41 C44 51 64 61 64 61 C64 61 84 51 84 41 C84 30 70 28 64 38 Z" fill="#f43f5e"/>
+  <path d="M52 98 C62 88 76 88 86 98 C76 108 62 108 52 98 Z" fill="#fde047"/>
+  <polygon points="52,98 40,90 40,106" fill="#f59e0b"/>
+  <circle cx="76" cy="96" r="2.6" fill="#0f172a"/>
+</svg>
